@@ -1,0 +1,31 @@
+{
+  "name": "skillsync",
+  "version": "0.1.0",
+  "description": "One hub of agent skills (SKILL.md), synced into Claude Code and Codex",
+  "type": "module",
+  "bin": {
+    "skillsync": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc && tsc -p web && vite build web",
+    "dev:web": "vite web",
+    "prepare": "npm run build"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.0.0",
+    "vite": "^8.4.4"
+  },
+  "license": "MIT"
+}
