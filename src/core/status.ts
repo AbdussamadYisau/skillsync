@@ -34,12 +34,25 @@ export function status(cfg: Config, opts: TargetOptions = {}): Status {
   for (const { agent, dir } of targets)
     for (const n of listSkills(dir)) if (!names.includes(n)) strays.push({ name: n, agent });
 
+  const dangling: Status["dangling"] = [];
+  for (const { agent, dir } of targets) {
+    if (!fs.existsSync(dir)) continue;
+    for (const n of fs.readdirSync(dir)) {
+      const p = path.join(dir, n);
+      try {
+        if (!fs.lstatSync(p).isSymbolicLink()) continue;
+        const to = path.resolve(dir, fs.readlinkSync(p));
+        if (to.startsWith(hub + path.sep) && !fs.existsSync(to)) dangling.push({ name: n, agent });
+      } catch {}
+    }
+  }
+
   const conflictDir = path.join(hub, "_conflicts");
   const conflicts = fs.existsSync(conflictDir)
     ? fs.readdirSync(conflictDir).filter((n) => !n.startsWith(".")).sort()
     : [];
 
-  return { hub, targets: targets.map(({ agent, dir }) => ({ agent, dir })), skills, strays, conflicts };
+  return { hub, targets: targets.map(({ agent, dir }) => ({ agent, dir })), skills, strays, conflicts, dangling };
 }
 
 /** Everything about one hub skill. Only names that are real hub skills are accepted. */

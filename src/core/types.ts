@@ -42,6 +42,8 @@ export type Status = {
   strays: { name: string; agent: string }[];
   /** Folder names in the hub's _conflicts/ that still need merging. */
   conflicts: string[];
+  /** Links in agent folders that point at hub skills which no longer exist. Sync removes them. */
+  dangling: { name: string; agent: string }[];
 };
 
 export type SkillDetail = {

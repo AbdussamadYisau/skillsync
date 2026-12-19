@@ -19,6 +19,9 @@
   --shadow-lg: 0 12px 32px rgb(16 24 40 / 0.18);
   --radius: 10px;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  /* Motion */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   color-scheme: light dark;
 }
 
@@ -160,11 +163,19 @@ main {
   padding: 7px 14px;
   font-weight: 550;
   cursor: pointer;
-  transition: background 0.12s, border-color 0.12s;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    transform 160ms var(--ease-out);
 }
 
-.btn:hover:not(:disabled) { background: var(--surface-2); }
+.btn:active:not(:disabled) { transform: scale(0.97); }
 .btn:disabled { opacity: 0.55; cursor: default; }
+
+/* Buttons whose label changes (Refresh / Refreshing…, Sync / Syncing… / In sync) keep their width. */
+.btn.fixed { min-width: 9.75em; text-align: center; }
+.btn.fixed.narrow { min-width: 8.5em; }
 
 .btn.primary {
   background: var(--accent);
@@ -172,13 +183,33 @@ main {
   color: #fff;
 }
 
-.btn.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+/* Hover only where there's a real pointer: on touch screens hover sticks after a tap. */
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover:not(:disabled) { background: var(--surface-2); }
+  .btn.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .chip:hover:not(:disabled) { background: var(--surface-2); }
+  .remote-list li:not(.disabled):hover { background: var(--surface-2); }
+  .card:hover {
+    border-color: var(--border-strong);
+    transform: translateY(-1px);
+    box-shadow: var(--shadow), 0 4px 12px rgb(16 24 40 / 0.06);
+  }
+}
 
 @media (prefers-color-scheme: dark) {
   .btn.primary { color: #0e1015; }
 }
 
 .btn.ghost { background: transparent; }
+
+/* "Sync to agents" when there's nothing to sync: calm, not greyed-out primary. */
+.btn.synced:disabled {
+  opacity: 1;
+  background: var(--good-soft);
+  border-color: color-mix(in srgb, var(--good) 30%, transparent);
+  color: var(--good);
+  cursor: default;
+}
 .btn.icon { padding: 4px 10px; }
 
 .link {
@@ -225,6 +256,12 @@ main {
   border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
   border-radius: var(--radius);
   padding: 12px 16px;
+  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
 }
 
 .notice > * + * { margin-top: 6px; }
@@ -293,6 +330,9 @@ main {
   font-weight: 550;
 }
 
+.segmented button { transition: color 150ms ease, transform 160ms var(--ease-out); }
+.segmented button:active { transform: scale(0.97); }
+
 .segmented button[aria-pressed="true"] {
   background: var(--surface);
   color: var(--text);
@@ -337,14 +377,13 @@ main {
   padding: 16px;
   box-shadow: var(--shadow);
   cursor: pointer;
-  transition: border-color 0.12s, transform 0.12s, box-shadow 0.12s;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    transform 160ms var(--ease-out);
 }
 
-.card:hover {
-  border-color: var(--border-strong);
-  transform: translateY(-1px);
-  box-shadow: var(--shadow), 0 4px 12px rgb(16 24 40 / 0.06);
-}
+.card:active { transform: scale(0.985); }
 
 .card-head {
   display: flex;
@@ -440,8 +479,12 @@ main {
   background: rgb(10 12 16 / 0.35);
   display: flex;
   justify-content: flex-end;
-  animation: fade 0.15s ease-out;
+  transition: opacity 200ms ease;
+
+  @starting-style { opacity: 0; }
 }
+
+.drawer-backdrop[data-closing] { opacity: 0; }
 
 .drawer {
   width: min(640px, 100%);
@@ -452,8 +495,19 @@ main {
   display: flex;
   flex-direction: column;
   outline: none;
-  animation: slide 0.18s ease-out;
+  transition: transform 300ms var(--ease-drawer);
+
+  @starting-style { transform: translateX(100%); }
 }
+
+/* Exit is quicker than entry: the system is responding, not the user deciding. */
+.drawer-backdrop[data-closing] .drawer {
+  transform: translateX(100%);
+  transition: transform 200ms var(--ease-out);
+}
+
+/* "Loading…" only shows if loading takes a noticeable while. */
+.delayed { animation: fade 150ms ease 150ms both; }
 
 .drawer-head {
   display: flex;
@@ -556,11 +610,17 @@ main {
 }
 
 @keyframes fade { from { opacity: 0; } }
-@keyframes slide { from { transform: translateX(24px); opacity: 0.6; } }
 
+/* Reduced motion: keep the fades that explain what happened, drop the movement. */
 @media (prefers-reduced-motion: reduce) {
-  .drawer-backdrop, .drawer { animation: none; }
-  .card { transition: none; }
+  .drawer {
+    transition: opacity 200ms ease;
+    @starting-style { transform: none; opacity: 0; }
+  }
+  .drawer-backdrop[data-closing] .drawer { transform: none; opacity: 0; }
+  .notice { @starting-style { transform: none; } }
+  .btn:active:not(:disabled), .card:active, .chip:active:not(:disabled), .segmented button:active { transform: none; }
+  @media (hover: hover) and (pointer: fine) { .card:hover { transform: none; } }
 }
 
 @media (max-width: 640px) {
@@ -650,7 +710,8 @@ a { color: var(--accent); }
   cursor: pointer;
 }
 
-.chip:hover:not(:disabled) { background: var(--surface-2); }
+.chip { transition: background-color 150ms ease, transform 160ms var(--ease-out); }
+.chip:active:not(:disabled) { transform: scale(0.97); }
 
 /* ---------- remote skill list ---------- */
 
@@ -675,7 +736,6 @@ a { color: var(--accent); }
 .remote-list li.disabled label { cursor: default; }
 .remote-list li.disabled .card-name { color: var(--text-2); }
 .remote-list input[type="checkbox"] { margin-top: 3px; width: 15px; height: 15px; accent-color: var(--accent); }
-.remote-list li:not(.disabled):hover { background: var(--surface-2); }
 
 .remote-main {
   flex: 1;
@@ -726,7 +786,7 @@ a { color: var(--accent); }
   border: 2px solid currentColor;
   border-right-color: transparent;
   border-radius: 50%;
-  animation: spin 0.7s linear infinite;
+  animation: spin 0.6s linear infinite;
   vertical-align: -2px;
 }
 

@@ -41,8 +41,9 @@ export function App() {
   const [syncing, setSyncing] = useState(false);
   const [syncResult, setSyncResult] = useState<SyncResult | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  // silent: a background refresh (coming back to the tab) shouldn't make the header flicker.
+  const load = useCallback(async (opts: { silent?: boolean } = {}) => {
+    if (!opts.silent) setLoading(true);
     try {
       setData(await api.overview());
       setError(null);
@@ -56,7 +57,7 @@ export function App() {
   useEffect(() => {
     load();
     // Pick up edits made in the terminal or an editor when you come back to the tab.
-    const onVisible = () => document.visibilityState === "visible" && load();
+    const onVisible = () => document.visibilityState === "visible" && load({ silent: true });
     const onHash = () => setRoute(parseHash());
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("hashchange", onHash);
@@ -85,6 +86,20 @@ export function App() {
     }
   }, [load]);
 
+  // What "Sync to agents" would change: skills an agent doesn't have yet, and links to deleted skills.
+  // Copies that differ aren't counted: sync skips those (it never forces), so the button couldn't fix them.
+  const missing = data?.skills.filter((s) => Object.values(s.targets).includes("missing")).length ?? 0;
+  const dangling = data?.dangling.length ?? 0;
+  const differing = data?.skills.filter((s) => Object.values(s.targets).includes("differs")).length ?? 0;
+  const pending = missing + dangling > 0;
+  const syncTitle = pending
+    ? [missing && `${missing} skill${missing === 1 ? "" : "s"} to link`, dangling && `${dangling} stale link${dangling === 1 ? "" : "s"} to remove`]
+        .filter(Boolean)
+        .join(", ")
+    : differing
+      ? `Everything that can be synced is. ${differing} skill${differing === 1 ? " differs" : "s differ"} in an agent folder: import ${differing === 1 ? "it" : "them"}, or run "skillsync sync --force".`
+      : "Every agent has every hub skill.";
+
   if (error?.code === "NO_CONFIG") {
     return (
       <Shell route={route}>
@@ -101,11 +116,16 @@ export function App() {
       hub={data?.hub}
       actions={
         <>
-          <button className="btn ghost" onClick={load} disabled={loading}>
+          <button className="btn ghost fixed narrow" onClick={() => load()} disabled={loading}>
             {loading ? "Refreshing…" : "Refresh"}
           </button>
-          <button className="btn primary" onClick={runSync} disabled={syncing || !data?.skills.length}>
-            {syncing ? "Syncing…" : "Sync to agents"}
+          <button
+            className={`btn fixed ${pending || syncing ? "primary" : "synced"}`}
+            onClick={runSync}
+            disabled={syncing || !pending}
+            title={data ? syncTitle : undefined}
+          >
+            {syncing ? "Syncing…" : pending ? "Sync to agents" : "✓ In sync"}
           </button>
         </>
       }
@@ -133,12 +153,12 @@ export function App() {
           initialRepo={route.repo}
           overview={data}
           onRepoChange={(repo) => navigate({ page: "import", repo }, { replace: true })}
-          onImported={load}
+          onImported={() => load({ silent: true })}
           onSync={runSync}
           syncing={syncing}
         />
       )}
-      {route.page === "repos" && <ReposPage onHubChanged={load} />}
+      {route.page === "repos" && <ReposPage onHubChanged={() => load({ silent: true })} />}
     </Shell>
   );
 }

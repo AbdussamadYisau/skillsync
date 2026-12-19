@@ -21,6 +21,13 @@ export function SkillDrawer({ name, status, targets, onClose }: Props) {
   const [detail, setDetail] = useState<SkillDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const panel = useRef<HTMLElement>(null);
+  // Closing with the mouse slides the drawer out first; Escape closes at once (keyboard actions aren't animated).
+  const [closing, setClosing] = useState(false);
+  const close = () => {
+    if (closing) return;
+    setClosing(true);
+    setTimeout(onClose, 200);
+  };
 
   useEffect(() => {
     let live = true;
@@ -48,7 +55,7 @@ export function SkillDrawer({ name, status, targets, onClose }: Props) {
     : [];
 
   return (
-    <div className="drawer-backdrop" onClick={onClose}>
+    <div className="drawer-backdrop" data-closing={closing || undefined} onClick={close}>
       <aside
         className="drawer"
         role="dialog"
@@ -63,7 +70,7 @@ export function SkillDrawer({ name, status, targets, onClose }: Props) {
             <h2 id="drawer-title">{name}</h2>
             {detail && <p className="muted mono small">{detail.dir}</p>}
           </div>
-          <button className="btn ghost icon" onClick={onClose} aria-label="Close">
+          <button className="btn ghost icon" onClick={close} aria-label="Close">
             ✕
           </button>
         </header>
@@ -145,7 +152,7 @@ export function SkillDrawer({ name, status, targets, onClose }: Props) {
           )}
 
           {error && <div className="notice error">{error}</div>}
-          {!detail && !error && <p className="muted">Loading…</p>}
+          {!detail && !error && <p className="muted delayed">Loading…</p>}
 
           {detail && (
             <>
