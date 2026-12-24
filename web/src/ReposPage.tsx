@@ -184,7 +184,7 @@ function RepoCard({
           </div>
         </div>
         <div className="actions">
-          {repo.git && repo.git.changes > 0 && !prOpen && (
+          {repo.git && (repo.git.changes > 0 || repo.git.branch?.startsWith("skillsync/")) && !prOpen && (
             <button className="btn" onClick={() => setPrOpen(true)} disabled={!!busy}>
               Open pull request
             </button>

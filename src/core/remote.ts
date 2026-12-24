@@ -9,11 +9,10 @@ import * as path from "node:path";
 import * as crypto from "node:crypto";
 import { CONFIG_DIR, hubDir, SkillsyncError, type Config } from "./config.js";
 import {
-  backup,
+  replacePath,
   copyFiles,
   hashDir,
   hashFiles,
-  lexists,
   parseFrontmatter,
   SKILL_NAME_RE,
   walkContained,
@@ -357,9 +356,9 @@ export async function importFromRepo(cfg: Config, input: string, opts: RemoteImp
       ev("skipped", { message: "the hub has a different version (replace it to import this one)" });
       continue;
     }
-    // "new" can still find a leftover folder without a SKILL.md: move it aside rather than merge into it.
-    if (!opts.dryRun && s.state !== "same" && lexists(dest)) backedUpTo = backup(dest);
-    if (!opts.dryRun && s.state !== "same") copyFiles(s.contents, dest);
+    if (!opts.dryRun && s.state !== "same") {
+      backedUpTo = replacePath(dest, (next) => copyFiles(s.contents, next), true);
+    }
     ev(
       { new: "added", same: "unchanged", update: "updated", differs: "replaced" }[s.state] as RemoteImportEvent["result"],
       backedUpTo ? { backedUpTo } : {}

@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { expand, hubDir, projectRoot, SkillsyncError, type Config } from "./config.js";
-import { backup, copyDir, hashDir, isLinkTo, lexists, linkDir, listSkills } from "./fsutil.js";
+import { copyDir, hashDir, isLinkTo, lexists, linkDir, listSkills, replacePath } from "./fsutil.js";
 import { recordSynced, syncedHashes } from "./state.js";
 import type { SyncResult, SyncTargetResult, Target } from "./types.js";
 
@@ -44,7 +44,7 @@ export function sync(cfg: Config, opts: SyncOptions = {}): SyncResult {
   const dry = !!opts.dryRun;
   const skills = listSkills(hub).filter((n) => !only || only.includes(n));
   const missing = only ? only.filter((n) => !skills.includes(n)) : [];
-  if (!skills.length) {
+  if (!skills.length && missing.length) {
     const prefix = missing.length ? `No skill named ${missing.map((n) => `"${n}"`).join(", ")} in the hub. ` : "";
     throw new SkillsyncError(`${prefix}No skills in ${hub}. Run "skillsync import" or "skillsync new <name>".`);
   }
@@ -57,36 +57,28 @@ export function sync(cfg: Config, opts: SyncOptions = {}): SyncResult {
     // For project copies: what we put there last time. A copy still matching it is just out of date.
     const recorded = opts.project ? syncedHashes(dir) : {};
     result.targets.push(t);
-    if (!dry) fs.mkdirSync(dir, { recursive: true });
 
     for (const name of skills) {
       const src = path.join(hub, name);
       const dest = path.join(dir, name);
-      let exists = false;
-      try { fs.lstatSync(dest); exists = true; } catch {}
+      const existing = fs.lstatSync(dest, { throwIfNoEntry: false });
+      if (!copy && isLinkTo(dest, src)) { t.ok++; continue; }
 
-      if (exists && !copy && isLinkTo(dest, src)) { t.ok++; continue; }
-      if (exists && copy && !fs.lstatSync(dest).isSymbolicLink() && hashDir(dest) === hashDir(src)) { t.ok++; continue; }
-
-      let backedUpTo: string | undefined;
-      if (exists) {
-        const st = fs.lstatSync(dest);
-        const ourLink = st.isSymbolicLink() && path.resolve(dir, fs.readlinkSync(dest)).startsWith(hub);
-        const destHash = st.isSymbolicLink() ? null : hashDir(dest);
-        const sameContent = destHash === hashDir(src);
-        const unchangedSinceSync = !!destHash && destHash === recorded[name];
+      let archive = false;
+      if (existing) {
+        const ourLink = existing.isSymbolicLink() && path.resolve(dir, fs.readlinkSync(dest)).startsWith(hub + path.sep);
+        const destHash = existing.isDirectory() ? hashDir(dest) : null;
+        const sameContent = destHash !== null && destHash === hashDir(src);
+        if (copy && sameContent) { t.ok++; continue; }
+        const unchangedSinceSync = destHash !== null && destHash === recorded[name];
         if (!(ourLink || sameContent || unchangedSinceSync || force)) {
           t.skipped++;
           t.events.push({ kind: "skipped", name });
           continue;
         }
-        if (!dry) {
-          if (st.isSymbolicLink()) fs.unlinkSync(dest);
-          else if (sameContent || unchangedSinceSync) fs.rmSync(dest, { recursive: true });
-          else backedUpTo = backup(dest);
-        }
+        archive = !ourLink && !sameContent && !unchangedSinceSync;
       }
-      if (!dry) copy ? copyDir(src, dest) : linkDir(src, dest);
+      const backedUpTo = dry ? undefined : replacePath(dest, (next) => copy ? copyDir(src, next) : linkDir(src, next), archive);
       t.made++;
       t.events.push({ kind: "synced", name, ...(backedUpTo && { backedUpTo }) });
     }

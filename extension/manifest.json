@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Skillsync Handoff",
+  "version": "0.1.0",
+  "description": "Draft a handoff between Claude and ChatGPT using selected text or recent messages.",
+  "permissions": ["activeTab", "scripting"],
+  "optional_host_permissions": ["https://chatgpt.com/*", "https://claude.ai/*"],
+  "action": {
+    "default_title": "Skillsync Handoff",
+    "default_popup": "popup.html"
+  }
+}

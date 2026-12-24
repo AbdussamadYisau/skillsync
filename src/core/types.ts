@@ -46,6 +46,11 @@ export type Status = {
   dangling: { name: string; agent: string }[];
 };
 
+export type SkillConflict = { kind: "agent"; agent: string; name: string } | { kind: "saved"; folder: string };
+
+type SkillVersion = { text: string; files: string[]; revision: string };
+export type SkillComparison = { name: string; hub: SkillVersion | null; other: SkillVersion };
+
 export type SkillDetail = {
   name: string;
   dir: string;
@@ -172,6 +177,7 @@ export type PrPreview = {
   github: string | null;
   /** True when you're on a skillsync/ branch already: the commit goes there and its PR is updated. */
   continuing: boolean;
+  hasPendingChanges: boolean;
   skills: SkillChange[];
   title: string;
   body: string;
@@ -192,6 +198,7 @@ export type PrResult = {
 
 export type Overview = Omit<Status, "skills"> & {
   configFile: string;
+  syncPlan: SyncResult;
   skills: (SkillStatus & { issues: string[] })[];
 };
 

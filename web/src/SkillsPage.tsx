@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
-import type { Overview } from "../../src/core/types";
+import type { Overview, SkillConflict } from "../../src/core/types";
 import { Empty } from "./ui";
+import { ConflictReview } from "./ConflictReview";
 import { SkillDrawer } from "./SkillDrawer";
 import { plural, STATE_LABEL } from "./labels";
 
@@ -15,11 +16,15 @@ type Props = {
   data: Overview;
   selected: string | null;
   onSelect: (name: string | null) => void;
+  onHubChanged: () => void;
 };
 
-export function SkillsPage({ data, selected, onSelect }: Props) {
+export function SkillsPage({ data, selected, onSelect, onHubChanged }: Props) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  const [review, setReview] = useState<SkillConflict | null>(null);
+  const [resolution, setResolution] = useState("");
+
 
   const skills = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -42,20 +47,21 @@ export function SkillsPage({ data, selected, onSelect }: Props) {
         <Stat label="Agents" value={agents.length} hint={agents.join(", ")} />
       </section>
 
-      {data.strays.length > 0 && (
-        <div className="notice">
-          <strong>
-            {data.strays.length === 1 ? "1 skill is" : `${data.strays.length} skills are`} in an agent folder but not in the hub:
-          </strong>{" "}
-          {data.strays.map((s) => `${s.name} (${s.agent})`).join(", ")}. Run <code>skillsync import</code> to bring{" "}
-          {data.strays.length === 1 ? "it" : "them"} in.
-        </div>
-      )}
-      {data.conflicts.length > 0 && (
-        <div className="notice">
-          <strong>{plural(data.conflicts.length, "conflict")} to merge</strong> in <code>{data.hub}/_conflicts</code>:{" "}
-          {data.conflicts.join(", ")}.
-        </div>
+      {resolution && <p className="notice" role="status">{resolution}</p>}
+      <LocalConflicts data={data} onReview={(conflict) => {
+        setResolution("");
+        setReview(conflict);
+      }} />
+      {review && (
+        <ConflictReview
+          conflict={review}
+          onClose={() => setReview(null)}
+          onResolved={(message) => {
+            setReview(null);
+            setResolution(message);
+            onHubChanged();
+          }}
+        />
       )}
 
       {data.skills.length === 0 ? (
@@ -107,6 +113,33 @@ export function SkillsPage({ data, selected, onSelect }: Props) {
         />
       )}
     </>
+  );
+}
+
+function LocalConflicts({ data, onReview }: { data: Overview; onReview: (conflict: SkillConflict) => void }) {
+  const differing = data.skills.flatMap((skill) =>
+    Object.entries(skill.targets)
+      .filter(([, state]) => state === "differs")
+      .map(([agent]) => ({ name: skill.name, agent }))
+  );
+  const local = [...data.strays, ...differing];
+  if (!local.length && !data.conflicts.length) return null;
+  return (
+    <section className="notice local-conflicts" aria-label="Local skills to review">
+      <strong>Local skills to review</strong>
+      <ul>
+        {local.map(({ name, agent }) => (
+          <li key={`${agent}/${name}`}>
+            <button className="link" onClick={() => onReview({ kind: "agent", name, agent })}>{name} ({agent})</button>
+          </li>
+        ))}
+        {data.conflicts.map((folder) => (
+          <li key={folder}>
+            <button className="link" onClick={() => onReview({ kind: "saved", folder })}>{folder} (saved conflict)</button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

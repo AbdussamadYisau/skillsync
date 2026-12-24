@@ -1,15 +1,15 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { hubDir, SkillsyncError, type Config } from "./config.js";
-import { hashDir, isLinkTo, listFiles, listSkills, parseFrontmatter, readSkillMd } from "./fsutil.js";
+import { hashDir, lexists, isLinkTo, listFiles, listSkills, parseFrontmatter, readSkillMd } from "./fsutil.js";
 import type { LinkState, SkillDetail, Status } from "./types.js";
 import { resolveTargets, type TargetOptions } from "./sync.js";
 import { readSources } from "./state.js";
 
 export function linkState(src: string, dest: string): LinkState {
   if (isLinkTo(dest, src)) return "linked";
-  if (!fs.existsSync(dest)) return "missing";
-  return hashDir(dest) === hashDir(src) ? "copy" : "differs";
+  if (!lexists(dest)) return "missing";
+  return fs.statSync(dest, { throwIfNoEntry: false })?.isDirectory() && hashDir(dest) === hashDir(src) ? "copy" : "differs";
 }
 
 export function status(cfg: Config, opts: TargetOptions = {}): Status {

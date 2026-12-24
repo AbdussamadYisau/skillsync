@@ -84,7 +84,9 @@ export function PrPanel({ repo, onCancel, onDone }: Props) {
           </label>
 
           <p className="small muted">
-            {preview.continuing ? (
+            {!preview.hasPendingChanges ? (
+              <>Pushes the existing skill commits on <code>{preview.branch}</code> and opens or updates the pull request.</>
+            ) : preview.continuing ? (
               <>
                 Commits only <code>.claude/skills</code> and <code>.agents/skills</code> to <code>{preview.branch}</code>, pushes it and
                 updates its pull request.
@@ -112,6 +114,8 @@ export function PrPanel({ repo, onCancel, onDone }: Props) {
               <>
                 <Spinner /> {preview.continuing ? "Pushing…" : "Opening…"}
               </>
+            ) : !preview.hasPendingChanges ? (
+              "Push and open PR"
             ) : preview.continuing ? (
               "Commit and update PR"
             ) : (

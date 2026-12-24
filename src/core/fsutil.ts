@@ -176,10 +176,51 @@ export function isLinkTo(p: string, target: string): boolean {
   }
 }
 
-export function backup(p: string): string {
+/** Archive a copy before changing the live path. Copies also work across filesystems. */
+export function archivePath(source: string, original = source): string {
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const dest = path.join(CONFIG_DIR, "backups", stamp, path.basename(path.dirname(p)), path.basename(p));
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.renameSync(p, dest);
-  return dest;
+  const root = path.join(CONFIG_DIR, "backups");
+  fs.mkdirSync(root, { recursive: true });
+  const folder = fs.mkdtempSync(path.join(root, stamp + "-"));
+  const dest = path.join(folder, path.basename(path.dirname(original)), path.basename(original));
+  try {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.cpSync(source, dest, { recursive: true, verbatimSymlinks: true });
+    return dest;
+  } catch (error) {
+    fs.rmSync(folder, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** Prepare the next version on the destination filesystem before moving the live version. */
+export function replacePath(dest: string, prepare: (next: string) => void, archive = false): string | undefined {
+  const parent = path.dirname(dest);
+  fs.mkdirSync(parent, { recursive: true });
+  const staging = fs.mkdtempSync(path.join(parent, ".skillsync-"));
+  const next = path.join(staging, "next");
+  const previous = path.join(staging, "previous");
+  let recoverHere = false;
+  try {
+    prepare(next);
+    const exists = lexists(dest);
+    const backedUpTo = exists && archive ? archivePath(dest) : undefined;
+    if (exists) fs.renameSync(dest, previous);
+    try {
+      fs.renameSync(next, dest);
+    } catch (error) {
+      if (exists) {
+        try {
+          fs.renameSync(previous, dest);
+        } catch {
+          recoverHere = true;
+          throw new Error(`Couldn't restore ${dest}. The previous version is at ${previous}.`, { cause: error });
+        }
+      }
+      throw error;
+    }
+    return backedUpTo;
+  } finally {
+    if (!recoverHere) fs.rmSync(staging, { recursive: true, force: true });
+  }
 }

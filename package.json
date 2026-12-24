@@ -10,12 +10,13 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc && tsc -p web && vite build web",
+    "build": "tsc && tsc -p web && vite build web && node scripts/build-extension.mjs",
+    "test": "npm run build && node --test",
     "dev:web": "vite web",
     "prepare": "npm run build"
   },
   "engines": {
-    "node": ">=18"
+    "node": "^20.19.0 || >=22.12.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

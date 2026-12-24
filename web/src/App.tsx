@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Overview, SyncResult } from "../../src/core/types";
 import { api, RequestError } from "./api";
+import { HandoffsPage } from "./HandoffsPage";
 import { ImportPage } from "./ImportPage";
 import { ReposPage } from "./ReposPage";
 import { SkillsPage } from "./SkillsPage";
 import { SyncReport } from "./SyncReport";
 import { Empty } from "./ui";
 
-export type Route = { page: "skills"; skill: string | null } | { page: "import"; repo: string | null } | { page: "repos" };
+export type Route = { page: "skills"; skill: string | null } | { page: "import"; repo: string | null } | { page: "repos" } | { page: "handoffs" };
 
 /** The page lives in the URL hash, so refresh and the back button work. */
 function parseHash(): Route {
@@ -23,6 +24,7 @@ function parseHash(): Route {
   };
   if (head === "skill" && tail) return { page: "skills", skill: decode(tail) };
   if (head === "import") return { page: "import", repo: tail ? decode(tail) : null };
+  if (head === "handoffs") return { page: "handoffs" };
   if (head === "repos") return { page: "repos" };
   return { page: "skills", skill: null };
 }
@@ -30,7 +32,7 @@ function parseHash(): Route {
 function routeHash(r: Route): string {
   if (r.page === "skills") return r.skill ? `#/skill/${encodeURIComponent(r.skill)}` : "#/";
   if (r.page === "import") return r.repo ? `#/import/${encodeURIComponent(r.repo)}` : "#/import";
-  return "#/repos";
+  return `#/${r.page}`;
 }
 
 export function App() {
@@ -86,19 +88,16 @@ export function App() {
     }
   }, [load]);
 
-  // What "Sync to agents" would change: skills an agent doesn't have yet, and links to deleted skills.
-  // Copies that differ aren't counted: sync skips those (it never forces), so the button couldn't fix them.
-  const missing = data?.skills.filter((s) => Object.values(s.targets).includes("missing")).length ?? 0;
-  const dangling = data?.dangling.length ?? 0;
-  const differing = data?.skills.filter((s) => Object.values(s.targets).includes("differs")).length ?? 0;
-  const pending = missing + dangling > 0;
-  const syncTitle = pending
-    ? [missing && `${missing} skill${missing === 1 ? "" : "s"} to link`, dangling && `${dangling} stale link${dangling === 1 ? "" : "s"} to remove`]
-        .filter(Boolean)
-        .join(", ")
-    : differing
-      ? `Everything that can be synced is. ${differing} skill${differing === 1 ? " differs" : "s differ"} in an agent folder: import ${differing === 1 ? "it" : "them"}, or run "skillsync sync --force".`
-      : "Every agent has every hub skill.";
+  const targets = data?.syncPlan.targets ?? [];
+  const installs = targets.reduce((count, target) => count + target.made, 0);
+  const stale = targets.flatMap((target) => target.events).filter((event) => event.kind === "pruned").length;
+  const conflicts = targets.reduce((count, target) => count + target.skipped, 0);
+  const pending = installs + stale > 0;
+  const syncTitle = [
+    installs ? `${installs} agent installation${installs === 1 ? "" : "s"} to update` : "",
+    stale ? `${stale} stale link${stale === 1 ? "" : "s"} to remove` : "",
+    conflicts ? `${conflicts} conflict${conflicts === 1 ? "" : "s"} to review` : "",
+  ].filter(Boolean).join(", ");
 
   if (error?.code === "NO_CONFIG") {
     return (
@@ -114,7 +113,7 @@ export function App() {
     <Shell
       route={route}
       hub={data?.hub}
-      actions={
+      actions={route.page !== "handoffs" && (
         <>
           <button className="btn ghost fixed narrow" onClick={() => load()} disabled={loading}>
             {loading ? "Refreshing…" : "Refresh"}
@@ -123,12 +122,12 @@ export function App() {
             className={`btn fixed ${pending || syncing ? "primary" : "synced"}`}
             onClick={runSync}
             disabled={syncing || !pending}
-            title={data ? syncTitle : undefined}
+            title={syncTitle || undefined}
           >
-            {syncing ? "Syncing…" : pending ? "Sync to agents" : "✓ In sync"}
+            {syncing ? "Syncing…" : pending ? "Sync to agents" : !data ? "Sync to agents" : conflicts ? "Conflicts to review" : "✓ In sync"}
           </button>
         </>
-      }
+      )}
     >
       {error && (
         <div className="notice error" role="alert">
@@ -145,6 +144,7 @@ export function App() {
         <SkillsPage
           data={data}
           selected={route.skill}
+          onHubChanged={() => load({ silent: true })}
           onSelect={(skill) => navigate({ page: "skills", skill }, { replace: !skill })}
         />
       )}
@@ -158,6 +158,7 @@ export function App() {
           syncing={syncing}
         />
       )}
+      <div hidden={route.page !== "handoffs"}><HandoffsPage active={route.page === "handoffs"} /></div>
       {route.page === "repos" && <ReposPage onHubChanged={() => load({ silent: true })} />}
     </Shell>
   );
@@ -166,6 +167,7 @@ export function App() {
 const NAV: { page: Route["page"]; label: string; href: string }[] = [
   { page: "skills", label: "Skills", href: "#/" },
   { page: "import", label: "Import from GitHub", href: "#/import" },
+  { page: "handoffs", label: "Handoffs", href: "#/handoffs" },
   { page: "repos", label: "Repos", href: "#/repos" },
 ];
 

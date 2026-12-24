@@ -1,3 +1,4 @@
+import type { Handoff, HandoffDraft, HandoffSummary } from "../../src/core/handoff-format";
 import type {
   ApiError,
   Overview,
@@ -8,6 +9,8 @@ import type {
   RepoInfo,
   RepoScan,
   SkillDetail,
+  SkillConflict,
+  SkillComparison,
   SyncResult,
 } from "../../src/core/types";
 
@@ -44,11 +47,24 @@ export type RepoActionResult = { events: RepoEvent[]; repo: RepoInfo };
 export const api = {
   overview: () => request<Overview>("/api/overview"),
   skill: (name: string) => request<SkillDetail>(`/api/skills/${encodeURIComponent(name)}`),
+  compareConflict: (conflict: SkillConflict) => post<SkillComparison>("/api/conflicts/compare", conflict),
+  resolveConflict: (conflict: SkillConflict, choice: "hub" | "other", comparison: SkillComparison) =>
+    post<{ backedUpTo?: string }>("/api/conflicts/resolve", {
+      ...conflict, choice, hubRevision: comparison.hub?.revision ?? null, otherRevision: comparison.other.revision,
+    }),
   sync: () => post<SyncResult>("/api/sync"),
 
   scan: (repo: string) => post<RepoScan>("/api/remote/scan", { repo }),
   importSkills: (body: { repo: string; commit: string; paths: string[]; replace: string[] }) =>
     post<RemoteImportResult>("/api/remote/import", body),
+
+  handoffs: () => request<HandoffSummary[]>("/api/handoffs"),
+  handoff: (id: string) => request<Handoff>(`/api/handoffs/${encodeURIComponent(id)}`),
+  saveHandoff: (draft: HandoffDraft) => post<Handoff>("/api/handoffs", draft),
+  removeHandoff: (id: string) => request<{ ok: true }>(`/api/handoffs/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { "content-type": "application/json" },
+  }),
 
   repos: () => request<RepoInfo[]>("/api/repos"),
   addRepo: (path: string) => post<RepoInfo>("/api/repos/add", { path }),

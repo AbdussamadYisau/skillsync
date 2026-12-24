@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { expand, hubDir, type Config } from "./config.js";
-import { copyDir, hashDir, isSkillDir, listSkills, parseFrontmatter, readSkillMd } from "./fsutil.js";
+import { copyDir, hashDir, isSkillDir, listSkills, parseFrontmatter, readSkillMd, replacePath } from "./fsutil.js";
 
 export type ImportEvent =
   | { kind: "added"; name: string; from: string }
@@ -42,12 +42,14 @@ export function importSkills(cfg: Config, projects: string[], opts: { dryRun?: b
     const real = fs.realpathSync(skillDir);
     if (real.startsWith(hub + path.sep)) return; // already a hub link
     const fm = parseFrontmatter(readSkillMd(skillDir));
-    const name = fm?.name || path.basename(skillDir);
+    const declared = fm?.name;
+    const name = declared && path.basename(declared) === declared && !/^[._]|[\\/]/.test(declared) && declared !== "synced"
+      ? declared : path.basename(skillDir);
     const hash = hashDir(real);
     const existing = hubHashes.get(name);
 
     if (existing === undefined) {
-      if (!dry) copyDir(real, path.join(hub, name));
+      if (!dry) replacePath(path.join(hub, name), (next) => copyDir(real, next), true);
       hubHashes.set(name, hash);
       result.added++;
       result.events.push({ kind: "added", name, from: skillDir });
@@ -57,7 +59,7 @@ export function importSkills(cfg: Config, projects: string[], opts: { dryRun?: b
       const tag = path.basename(path.dirname(path.dirname(path.dirname(skillDir)))) || "src";
       const dest = path.join(hub, "_conflicts", `${name}--${tag}-${hash.slice(0, 6)}`);
       if (!fs.existsSync(dest)) {
-        if (!dry) copyDir(real, dest);
+        if (!dry) replacePath(dest, (next) => copyDir(real, next));
         result.conflicts++;
         result.events.push({ kind: "conflict", name, from: skillDir, savedTo: path.relative(hub, dest) });
       }

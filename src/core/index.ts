@@ -14,3 +14,6 @@ export * from "./git.js";
 export * from "./remote.js";
 export * from "./repos.js";
 export * from "./pr.js";
+export * from "./conflicts.js";
+export * from "./handoff-format.js";
+export * from "./handoff.js";

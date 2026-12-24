@@ -13,6 +13,14 @@ import * as path from "node:path";
 import * as fs from "node:fs";
 import {
   CONFIG_FILE,
+  MAX_HANDOFF_LENGTH,
+  handoffAssistant,
+  handoffCapturePrompt,
+  handoffResumePrompt,
+  listHandoffs,
+  readHandoff,
+  removeHandoff,
+  saveHandoff,
   SkillsyncError,
   addRepo,
   doctor,
@@ -60,7 +68,7 @@ function fail(msg: string): never {
 // ---------- args ----------
 
 type Flags = Record<string, string | boolean>;
-const VALUE_FLAGS = ["hub", "only", "agent", "project", "description", "port", "title"];
+const VALUE_FLAGS = ["hub", "only", "agent", "project", "description", "port", "title", "from", "to"];
 
 function parseArgs(argv: string[]) {
   const flags: Flags = {};
@@ -274,7 +282,7 @@ async function cmdRepo(positional: string[], flags: Flags) {
     if (p.problems.length) fail(p.problems[0]);
     for (const s of p.skills) console.log(`  ${s.change === "removed" ? c.red("-") : c.green("+")} ${s.name} ${c.dim(`(${s.agent}, ${s.change})`)}`);
     console.log(
-      c.dim(p.continuing ? `\nAdding a commit to ${p.branch} and updating its pull request…` : `\nOpening a pull request into ${p.base ?? "the default branch"}…`)
+      c.dim(!p.hasPendingChanges ? `\nPushing the existing skill commits on ${p.branch}…` : p.continuing ? `\nAdding a commit to ${p.branch} and updating its pull request…` : `\nOpening a pull request into ${p.base ?? "the default branch"}…`)
     );
     const r = await openPr(cfg, target, { title: str(flags.title) });
     console.log(c.green("✔ ") + `${r.updated ? "Updated" : "Opened"} ${c.bold(r.url)}`);
@@ -305,6 +313,47 @@ async function cmdRepo(positional: string[], flags: Flags) {
     if (r.available.length) console.log(c.dim(`  ${r.available.length} hub skill(s) not installed here`));
   }
   console.log(c.dim(`\nInstall or update with: skillsync sync --project <folder> --only a,b   (or use "skillsync ui")`));
+}
+
+async function cmdHandoff([action, arg, ...extra]: string[], flags: Flags) {
+  if (extra.length) fail("Quote the title if it contains spaces. Run \"skillsync help\" for usage.");
+  switch (action) {
+    case "capture":
+      console.log(handoffCapturePrompt(handoffAssistant(str(flags.to))));
+      return;
+    case "save": {
+      if (!arg) fail("Give the handoff a title, and pipe the context in from a file or the clipboard.");
+      const from = handoffAssistant(str(flags.from));
+      const to = handoffAssistant(str(flags.to));
+      if (from === to) fail("Choose two different assistants.");
+      if (process.stdin.isTTY) fail("Pipe the handoff context into this command.");
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of process.stdin) {
+        size += chunk.length;
+        if (size > MAX_HANDOFF_LENGTH * 4) fail("Handoff context is too large.");
+        chunks.push(chunk);
+      }
+      const saved = saveHandoff({ title: arg, from, to, context: Buffer.concat(chunks).toString("utf8") });
+      console.log(saved.id);
+      return;
+    }
+    case "show":
+      if (!arg) fail("Give the handoff ID from \"skillsync handoff ls\".");
+      console.log(handoffResumePrompt(readHandoff(arg)));
+      return;
+    case "rm":
+      if (!arg) fail("Give the handoff ID from \"skillsync handoff ls\".");
+      removeHandoff(arg);
+      return;
+    case "ls":
+    case undefined:
+      for (const item of listHandoffs())
+        console.log(`${item.id}  ${item.from} → ${item.to}  ${item.title}`);
+      return;
+    default:
+      fail("Use \"skillsync handoff capture|save|show|ls|rm\".");
+  }
 }
 
 async function cmdUi(flags: Flags) {
@@ -348,6 +397,10 @@ ${c.bold("Usage")}
   skillsync repo add|rm <folder>          Track a project on the Repos screen
   skillsync repo ls                       Show each tracked project's skills vs the hub
   skillsync repo pr <folder> [--title ..] Commit its skill changes on a new branch and open a GitHub PR
+  skillsync handoff capture --to <ai>    Print a summary request for the source chat
+  skillsync handoff save <title> --from <ai> --to <ai>  Save context from stdin and print its ID
+  skillsync handoff ls|show <id>|rm <id> List saved handoffs, print a continuation prompt, or delete it
+                                          Assistants: claude, chatgpt, codex
   skillsync ui [--port <n>] [--no-open]   Open the hub in your browser (local only)
 
 ${c.bold("Options")}
@@ -378,6 +431,7 @@ try {
     case "unsync": cmdUnsync(flags); break;
     case "add": await cmdAdd(positional, flags); break;
     case "repo": case "repos": await cmdRepo(positional, flags); break;
+    case "handoff": await cmdHandoff(positional, flags); break;
     case "ui": await cmdUi(flags); break;
     case undefined: case "help": case "--help": case "-h": help(); break;
     default: fail(`Unknown command "${cmd}". Run "skillsync help".`);

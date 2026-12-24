@@ -20,13 +20,15 @@ const STATE_HELP = {
 export function SkillDrawer({ name, status, targets, onClose }: Props) {
   const [detail, setDetail] = useState<SkillDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const panel = useRef<HTMLElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // Closing with the mouse slides the drawer out first; Escape closes at once (keyboard actions aren't animated).
   const [closing, setClosing] = useState(false);
   const close = () => {
     if (closing) return;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return onClose();
     setClosing(true);
-    setTimeout(onClose, 200);
+    closeTimer.current = setTimeout(onClose, 200);
   };
 
   useEffect(() => {
@@ -43,28 +45,30 @@ export function SkillDrawer({ name, status, targets, onClose }: Props) {
   }, [name]);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  useEffect(() => panel.current?.focus(), []);
+    const panel = dialog.current;
+    const trigger = document.activeElement;
+    panel?.showModal();
+    return () => {
+      clearTimeout(closeTimer.current);
+      panel?.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+    };
+  }, []);
 
   const extraFields = detail?.frontmatter
     ? Object.entries(detail.frontmatter).filter(([k]) => k !== "name" && k !== "description")
     : [];
 
   return (
-    <div className="drawer-backdrop" data-closing={closing || undefined} onClick={close}>
-      <aside
-        className="drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="drawer-title"
-        tabIndex={-1}
-        ref={panel}
-        onClick={(e) => e.stopPropagation()}
-      >
+    <dialog
+      ref={dialog}
+      className="drawer-backdrop"
+      data-closing={closing || undefined}
+      aria-labelledby="drawer-title"
+      onClick={(event) => { if (event.target === event.currentTarget) close(); }}
+      onCancel={(event) => { event.preventDefault(); onClose(); }}
+    >
+      <aside className="drawer">
         <header className="drawer-head">
           <div>
             <h2 id="drawer-title">{name}</h2>
@@ -189,6 +193,6 @@ export function SkillDrawer({ name, status, targets, onClose }: Props) {
           )}
         </div>
       </aside>
-    </div>
+    </dialog>
   );
 }

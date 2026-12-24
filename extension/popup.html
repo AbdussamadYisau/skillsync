@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Skillsync Handoff</title>
+  <link rel="stylesheet" href="popup.css">
+  <script type="module" src="popup.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Skillsync Handoff</h1>
+      <p id="direction">Open a Claude or ChatGPT conversation to continue it in the other assistant.</p>
+    </header>
+
+    <section id="editor" hidden>
+      <label for="title">Task title</label>
+      <input id="title" type="text" maxlength="120" placeholder="Give this handoff a title">
+      <label for="context">Context to share</label>
+      <textarea id="context" rows="9" spellcheck="false" placeholder="Select text in the source chat or paste context here."></textarea>
+      <p id="capture-status"></p>
+      <div class="actions">
+        <button type="button" id="continue" class="primary" disabled>Continue</button>
+        <button type="button" id="copy" disabled>Copy prompt</button>
+        <button type="button" id="open" hidden>Open destination</button>
+      </div>
+    </section>
+    <p id="status" role="status" aria-live="polite"></p>
+    <details id="preview" hidden>
+      <summary>Preview continuation prompt</summary>
+      <textarea id="prompt" rows="7" aria-label="Continuation prompt" readonly></textarea>
+    </details>
+  </main>
+</body>
+</html>

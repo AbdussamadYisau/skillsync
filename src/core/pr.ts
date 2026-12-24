@@ -17,46 +17,55 @@ export function githubRepo(url: string): { host: string; owner: string; repo: st
   return m ? { host: m[1], owner: m[2], repo: m[3] } : null;
 }
 
-type Pending = { skills: SkillChange[]; dirs: string[] };
+type ChangeEntry = { file: string; status: string };
+type Pending = { skills: SkillChange[]; dirs: string[]; untracked: string[] };
 
-/** Uncommitted changes under the project's skill folders, grouped by skill. */
-async function pendingChanges(cfg: Config, root: string): Promise<Pending> {
-  const targets = repoTargets(cfg, root);
-  const rel = targets.map((t) => path.relative(root, t.dir));
-  // Porcelain paths are relative to the top of the git repo, which may be above `root` (a monorepo).
-  const prefix = (await gitMaybe(["rev-parse", "--show-prefix"], root)) ?? "";
-  const out = await git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ...rel], { cwd: root, raw: true });
-
-  const entries = out.stdout.split("\0").filter(Boolean);
-  const bySkill = new Map<string, { name: string; agent: string; kinds: Set<string>; files: number }>();
+function groupChanges(cfg: Config, root: string, entries: ChangeEntry[], prefix: string): Pending {
+  const targets = repoTargets(cfg, root).map((t) => ({ ...t, relative: path.relative(root, t.dir).split(path.sep).join("/") }));
+  const bySkill = new Map<string, { name: string; agent: string; kinds: Set<SkillChange["change"]>; files: number }>();
   const dirs = new Set<string>();
-  for (let i = 0; i < entries.length; i++) {
-    const xy = entries[i].slice(0, 2);
-    let file = entries[i].slice(3);
-    if (xy[0] === "R" || xy[0] === "C") i++; // renames carry the old path as the next entry
-    if (prefix && file.startsWith(prefix)) file = file.slice(prefix.length);
-    const t = targets.find((_, k) => file.startsWith(rel[k] + "/"));
-    if (!t) continue;
-    const dir = rel[targets.indexOf(t)];
-    const name = file.slice(dir.length + 1).split("/")[0];
-    if (!name) continue;
-    dirs.add(dir);
-    const key = `${t.agent}/${name}`;
-    const entry = bySkill.get(key) ?? { name, agent: t.agent, kinds: new Set<string>(), files: 0 };
-    entry.kinds.add(xy === "??" || xy.includes("A") ? "added" : xy.includes("D") ? "removed" : "updated");
+  const untracked: string[] = [];
+  for (const { file, status } of entries) {
+    const target = targets.find((t) => file.startsWith(prefix + t.relative + "/"));
+    if (!target) continue;
+    const relative = file.slice(prefix.length);
+    const name = relative.slice(target.relative.length + 1).split("/")[0];
+    dirs.add(target.relative);
+    if (status === "??") untracked.push(relative);
+    const key = `${target.agent}/${name}`;
+    const entry = bySkill.get(key) ?? { name, agent: target.agent, kinds: new Set<SkillChange["change"]>(), files: 0 };
+    entry.kinds.add(status === "??" || status.includes("A") ? "added" : status.includes("D") ? "removed" : "updated");
     entry.files++;
     bySkill.set(key, entry);
   }
 
   const skills = [...bySkill.values()]
-    .map(({ name, agent, kinds, files }) => ({
-      name,
-      agent,
-      files,
-      change: (kinds.size === 1 ? [...kinds][0] : "updated") as SkillChange["change"],
+    .map(({ name, agent, kinds, files }): SkillChange => ({
+      name, agent, files, change: kinds.size === 1 ? [...kinds][0] : "updated",
     }))
     .sort((a, b) => a.name.localeCompare(b.name) || a.agent.localeCompare(b.agent));
-  return { skills, dirs: [...dirs] };
+  return { skills, dirs: [...dirs], untracked };
+}
+
+async function pendingChanges(cfg: Config, root: string): Promise<Pending> {
+  const dirs = repoTargets(cfg, root).map((t) => path.relative(root, t.dir));
+  const prefix = (await git(["rev-parse", "--show-prefix"], { cwd: root, raw: true })).stdout.replace(/\r?\n$/, "");
+  if (!dirs.length) return groupChanges(cfg, root, [], prefix);
+  const out = await git(["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", ...dirs], { cwd: root, raw: true });
+  const entries = out.stdout.split("\0").filter(Boolean).map((line) => ({ status: line.slice(0, 2), file: line.slice(3) }));
+  return groupChanges(cfg, root, entries, prefix);
+}
+
+async function committedChanges(cfg: Config, root: string, ref: string): Promise<Pending> {
+  const prefix = (await git(["rev-parse", "--show-prefix"], { cwd: root, raw: true })).stdout.replace(/\r?\n$/, "");
+  const diff = await git(["diff", "--no-relative", "--name-status", "--no-renames", "-z", `${ref}...HEAD`, "--"], { cwd: root, raw: true });
+  const fields = diff.stdout.split("\0");
+  const entries: ChangeEntry[] = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) entries.push({ status: fields[i], file: fields[i + 1] });
+  const result = groupChanges(cfg, root, entries, prefix);
+  if (result.skills.reduce((total, skill) => total + skill.files, 0) !== entries.length)
+    throw new SkillsyncError("This branch contains committed changes outside the selected project's skill folders.");
+  return result;
 }
 
 function suggestTitle(skills: SkillChange[]): string {
@@ -94,17 +103,15 @@ async function defaultBranch(root: string, repoArg: string | null): Promise<stri
 /** What a PR would contain, and anything stopping one. Changes nothing. */
 export async function previewPr(cfg: Config, input: string): Promise<PrPreview> {
   const root = requireRepo(cfg, input);
-  const preview: PrPreview = { branch: null, base: null, github: null, continuing: false, skills: [], title: "", body: "", problems: [] };
+  const preview: PrPreview = { branch: null, base: null, github: null, continuing: false, hasPendingChanges: false, skills: [], title: "", body: "", problems: [] };
 
   if ((await gitMaybe(["rev-parse", "--is-inside-work-tree"], root)) !== "true") {
     preview.problems.push("This folder isn't a git repo.");
     return preview;
   }
-  const { skills } = await pendingChanges(cfg, root);
-  preview.skills = skills;
-  preview.title = suggestTitle(skills);
-  preview.body = suggestBody(skills, repoTargets(cfg, root), root);
-  if (!skills.length) preview.problems.push("There are no uncommitted skill changes in this repo.");
+  const pending = await pendingChanges(cfg, root);
+  preview.skills = pending.skills;
+  preview.hasPendingChanges = pending.skills.length > 0;
 
   preview.branch = await gitMaybe(["symbolic-ref", "--short", "-q", "HEAD"], root);
   if (!preview.branch) preview.problems.push("You're not on a branch (detached HEAD). Switch to one first.");
@@ -118,6 +125,20 @@ export async function previewPr(cfg: Config, input: string): Promise<PrPreview> 
   else preview.github = gr.host === "github.com" ? `${gr.owner}/${gr.repo}` : `${gr.host}/${gr.owner}/${gr.repo}`;
 
   if (preview.github) preview.base = await defaultBranch(root, preview.github);
+  if (preview.continuing && preview.base) {
+    const ref = `refs/remotes/origin/${preview.base}`;
+    if (await gitMaybe(["rev-parse", "--verify", "--quiet", ref], root)) {
+      try {
+        const committed = await committedChanges(cfg, root, ref);
+        if (!preview.hasPendingChanges) preview.skills = committed.skills;
+      } catch (e) {
+        preview.problems.push(message(e));
+      }
+    }
+  }
+  if (!preview.skills.length) preview.problems.push("There are no skill changes to share from this branch.");
+  preview.title = suggestTitle(preview.skills);
+  preview.body = suggestBody(preview.skills, repoTargets(cfg, root), root);
   return preview;
 }
 
@@ -147,14 +168,23 @@ export async function openPr(cfg: Config, input: string, opts: { title?: string;
   const base = preview.base ?? (await defaultBranch(root, repoArg));
   if (!base) throw new SkillsyncError(`Couldn't work out ${repoArg}'s default branch.`);
 
+  await git(["fetch", "--quiet", "origin", base], { cwd: root }).catch((e) => {
+    throw new SkillsyncError(`Couldn't fetch ${base} from origin: ${message(e)}`);
+  });
+  if (await gitMaybe(["symbolic-ref", "--short", "-q", "HEAD"], root) !== start)
+    throw new SkillsyncError("The current branch changed while preparing the pull request. Try again.");
+  const { dirs, untracked } = await pendingChanges(cfg, root);
+  if (preview.hasPendingChanges && !dirs.length)
+    throw new SkillsyncError("The skill changes have changed since the preview. Try again.");
+
   let branch = start;
   let created = false;
-  if (!preview.continuing) {
-    // Branch from here only if "here" has nothing that isn't on the default branch yet;
-    // otherwise those commits would ride along in the PR.
-    await git(["fetch", "--quiet", "origin", base], { cwd: root }).catch((e) => {
-      throw new SkillsyncError(`Couldn't fetch ${base} from origin: ${message(e)}`);
-    });
+  if (preview.continuing) {
+    const committed = await committedChanges(cfg, root, "FETCH_HEAD");
+    if (!preview.hasPendingChanges && !committed.skills.length)
+      throw new SkillsyncError("The selected branch's skill changes are already on the default branch.");
+  } else {
+    // Branch from here only if the default branch already contains our commits.
     const clean = await git(["merge-base", "--is-ancestor", "HEAD", "FETCH_HEAD"], { cwd: root }).then(
       () => true,
       () => false
@@ -170,25 +200,24 @@ export async function openPr(cfg: Config, input: string, opts: { title?: string;
     created = true;
   }
 
-  // Commit only the skill folders, whatever else is staged or modified.
-  const { dirs } = await pendingChanges(cfg, root);
-  const stagedBefore = new Set(
-    ((await gitMaybe(["diff", "--cached", "--name-only", "-z", "--relative", "--", ...dirs], root)) ?? "").split("\0").filter(Boolean)
-  );
-  try {
-    await git(["add", "--", ...dirs], { cwd: root });
-    await git(["commit", "--quiet", "-m", title, "-m", body, "--", ...dirs], { cwd: root });
-  } catch (e) {
-    // Unstage only what we staged, so the repo looks as it did before.
-    const stagedNow = ((await gitMaybe(["diff", "--cached", "--name-only", "-z", "--relative", "--", ...dirs], root)) ?? "")
-      .split("\0")
-      .filter((p) => p && !stagedBefore.has(p));
-    if (stagedNow.length) await git(["reset", "--quiet", "--", ...stagedNow], { cwd: root }).catch(() => {});
-    if (created) {
-      await git(["switch", "--quiet", start], { cwd: root }).catch(() => {});
-      await git(["branch", "-D", branch], { cwd: root }).catch(() => {});
+  if (dirs.length) {
+    try {
+      // Path-limited commit uses the working copies. Intent-to-add makes new files
+      // eligible without replacing any partially staged version already in the index.
+      if (untracked.length) await git(["--literal-pathspecs", "add", "--intent-to-add", "--", ...untracked], { cwd: root });
+      await git(["--literal-pathspecs", "commit", "--quiet", "-m", title, "-m", body, "--", ...dirs], { cwd: root });
+    } catch (e) {
+      try {
+        if (untracked.length) await git(["--literal-pathspecs", "rm", "--cached", "--force", "--quiet", "--ignore-unmatch", "--", ...untracked], { cwd: root });
+        if (created) {
+          await git(["switch", "--quiet", start], { cwd: root });
+          await git(["branch", "-d", branch], { cwd: root });
+        }
+      } catch (rollback) {
+        throw new SkillsyncError(`Couldn't commit the skill changes: ${message(e)}. Cleanup also failed: ${message(rollback)}`);
+      }
+      throw new SkillsyncError(`Couldn't commit the skill changes: ${message(e)}`);
     }
-    throw new SkillsyncError(`Couldn't commit the skill changes: ${message(e)}`);
   }
 
   await git(["push", "--quiet", "-u", "origin", branch], { cwd: root }).catch((e) => {

@@ -15,10 +15,17 @@ import {
   REAL_HOME,
   SkillsyncError,
   addRepo,
+  compareSkillConflict,
+  resolveSkillConflict,
+  type SkillConflict,
   doctor,
   importFromRepo,
   installToRepo,
   listRepos,
+  listHandoffs,
+  readHandoff,
+  removeHandoff,
+  saveHandoff,
   loadConfig,
   openPr,
   previewPr,
@@ -72,6 +79,7 @@ function overview(): Overview {
     hub: short(s.hub),
     targets: s.targets.map((t) => ({ ...t, dir: short(t.dir) })),
     configFile: CONFIG_FILE,
+    syncPlan: sync(cfg, { dryRun: true }),
     skills: s.skills.map((k) => ({ ...k, issues: issues.get(k.name) ?? [] })),
   };
 }
@@ -140,6 +148,29 @@ route("GET", "/api/skills/:name", ({ name }) => {
   const skill = readSkill(loadConfig(), name);
   return { ...skill, dir: short(skill.dir) };
 });
+function conflictFrom(body: Body): SkillConflict {
+  if (body.kind === "agent") return { kind: "agent", agent: str(body, "agent"), name: str(body, "name") };
+  if (body.kind === "saved") return { kind: "saved", folder: str(body, "folder") };
+  throw new SkillsyncError("Invalid skill conflict.");
+}
+
+route("POST", "/api/conflicts/compare", (_, b) => compareSkillConflict(loadConfig(), conflictFrom(b)));
+route("POST", "/api/conflicts/resolve", (_, b) => {
+  if (b.choice !== "hub" && b.choice !== "other") throw new SkillsyncError("Choose a version to keep.");
+  return resolveSkillConflict(loadConfig(), conflictFrom(b), b.choice, {
+    hub: b.hubRevision === null ? null : str(b, "hubRevision"),
+    other: str(b, "otherRevision"),
+  });
+});
+
+route("GET", "/api/handoffs", () => listHandoffs());
+route("GET", "/api/handoffs/:id", ({ id }) => readHandoff(id));
+route("POST", "/api/handoffs", (_, b) => saveHandoff(b));
+route("DELETE", "/api/handoffs/:id", ({ id }) => {
+  removeHandoff(id);
+  return { ok: true };
+});
+
 // Same as `skillsync sync` with no flags: personal folders, never --force.
 route("POST", "/api/sync", () => sync(loadConfig()));
 

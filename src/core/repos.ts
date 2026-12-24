@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { hubDir, projectRoot, REAL_HOME, saveConfig, SkillsyncError, type Config } from "./config.js";
 import {
-  backup,
+  replacePath,
   copyDir,
   copyFiles,
   hashDir,
@@ -162,11 +162,7 @@ export function installToRepo(cfg: Config, input: string, opts: InstallOptions):
         events.push({ agent, name, result: "skipped", message: "the repo's copy has its own changes" });
         continue;
       }
-      let backedUpTo: string | undefined;
-      if (cell === "behind") fs.rmSync(dest, { recursive: true }); // exactly what we put there last time
-      else if (ownChanges) backedUpTo = backup(dest);
-      fs.mkdirSync(dir, { recursive: true });
-      copyDir(src, dest);
+      const backedUpTo = replacePath(dest, (next) => copyDir(src, next), ownChanges);
       record[name] = hubHash;
       events.push({
         agent,
@@ -194,9 +190,8 @@ export function pullFromRepo(cfg: Config, input: string, opts: { name: string; a
 
   // Follow links only within the repo.
   const { files } = walkContained(from, root);
-  let backedUpTo: string | undefined;
-  if (lexists(dest)) backedUpTo = backup(dest);
-  copyFiles(files, dest);
+  if (!files.some((file) => file.rel === "SKILL.md")) throw new SkillsyncError("The skill has no SKILL.md inside the repo.");
+  const backedUpTo = replacePath(dest, (next) => copyFiles(files, next), true);
   recordSynced(target.dir, { [opts.name]: hashDir(dest) });
   return { agent: opts.agent, name: opts.name, result: "pulled", ...(backedUpTo && { backedUpTo }) };
 }
